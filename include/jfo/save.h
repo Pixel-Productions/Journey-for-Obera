@@ -2,6 +2,7 @@
 #include <sys/types.h>
 #include "constants.h"
 #include "room.h"
+#include "party.h"
 
 #pragma once
 
@@ -9,8 +10,10 @@ const char savenm[] = "save.jfo";
 char savedir[500];
 char savepth[512];
 
-//              Meta  Inventory  Member Count  Members  (Member ID  Position       HP and PW  Spell Count  Spell IDs  )
-#define SAVE_SZ 64+   12+        1+            3*       (1+         2*sizeof(int)+ 2+         1+           8          )
+//               Flags  Inventory  Member Count
+#define SAVE_SZ (64+    12+        1)
+//               Member ID  Name  Position       HP and PW  Magic?     Spell Count  Spell IDs  
+#define MEM_SZ  (1+         16+   2*sizeof(int)+ 2+         1+         1+           6)
 
 void init_savesys() {
     #ifdef __linux__
@@ -35,7 +38,10 @@ void putint(unsigned char *arr, int i, int val) {
 }
 
 void save() {
-    unsigned char data[SAVE_SZ];
+    const size_t size = SAVE_SZ + party->len*MEM_SZ;
+
+    unsigned char data[size];
+    memset(data, 0, size);
 
     data[0] = current_room;
 
@@ -43,47 +49,38 @@ void save() {
     data[2] = seen_mother_greet;
     data[3] = seen_marrin_greet;
     data[4] = seen_ceremony;
+    data[5] = seen_bruce_encounter;
 
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 12; i++)
         data[65 + i] = inventory[i];
-    }
 
     data[77] = party->len;
     for (int i = 0; i < party->len; i++) {
+        const int offset = i * MEM_SZ;
+
         member mem = (member)list_get_elem(party, i);
 
-        data[78] = mem->id;
+        data[78+offset] = mem->id;
 
-        putint(data, 79, mem->obj->transform.pos.x);
-        putint(data, 83, mem->obj->transform.pos.y);
+        memcpy(data + 79 + offset, mem->name, 16);
 
-        data[84] = mem->hp;
-        data[85] = mem->pw;
+        putint(data, 95 + offset, mem->obj->transform.pos.x);
+        putint(data, 99 + offset, mem->obj->transform.pos.y);
+
+        data[103 + offset] = mem->hp;
+        data[104 + offset] = mem->pw;
+
+        data[105 + offset] = mem->magic;
         
-        data[86] = mem->spellc;
+        data[106 + offset] = mem->spellc;
         for (int j = 0; j < mem->spellc; j++) {
-            data[87 + j] = mem->spells[j];
+            data[106 + j + offset] = mem->spells[j];
         }
     }
 
     FILE *savefl = fopen(savepth, "wb");
-    fwrite(data, 1, SAVE_SZ, savefl);
+    fwrite(data, 1, size, savefl);
     fclose(savefl);
-}
-
-static member create_member(char id, char hp, char pw, object obj, char spellc, char *spells) {
-    member mem = (member)malloc(sizeof(*mem));
-
-    mem->id = id;
-
-    mem->hp = hp;
-    mem->pw = pw;
-    
-    mem->obj = obj;
-    mem->spellc = spellc;
-    memcpy(mem->spells, spells, 6);
-
-    return mem;
 }
 
 
@@ -102,56 +99,54 @@ static object get_char_offset(unsigned char id, int x, int y) {
     return obj;
 }
 
-static char *get_spells(unsigned char *data, int offset) {
+void load() {
+    FILE *saver = fopen(savepth, "rb");
 
-}
+    char memc;
 
-bool load() {
-    unsigned char data[SAVE_SZ];
+    fseek(saver, 77, SEEK_SET);
+    fread(&memc, 1, 1, saver);
+    rewind(saver);
 
-    struct stat s;
-    if (stat(savedir, &s) == -1)
-        mkdir(savedir, 0700);
+    unsigned char data[SAVE_SZ + memc*MEM_SZ];
 
-    if (access(savepth, F_OK) == 0) {
-        FILE *saver = fopen(savepth, "rb");
-        fread(data, 1, SAVE_SZ, saver);
-        fclose(saver);
-    } else {
-        list_add_elem(party, create_member(0, 20, 20, shoura, 0, (char*)malloc(0)));
-        set_room(0, 0, 0);
+    fread(data, 1, SAVE_SZ + memc*MEM_SZ, saver);
+    fclose(saver);
 
-        return false;
-    }
+    set_room(data[0], 0, 0, false);
 
-    set_room(data[0], 0, 0);
-    
     seen_intro = data[1];
     seen_mother_greet = data[2];
     seen_marrin_greet = data[3];
     seen_ceremony = data[4];
+    seen_bruce_encounter = data[5];
 
-    for (int i = 0; i < 12; i++) {
-        inventory[i] = data[65 + i];
-    }
+    memcpy(inventory, data + 65, 12);
 
-    int memc = data[77];
     for (int i = 0; i < memc; i++) {
-        const int offset = i*18;
+        const int offset = i*MEM_SZ;
 
-        list_add_elem(party, create_member(
+        party_add_member(
             data[78+offset],
-            data[79+offset],
-            data[80+offset],
+            (char*)data + 79 + offset,
             get_char_offset(
                 data[78+offset],
-                getint(data, 81+offset),
-                getint(data, 85+offset)
+                getint(data, 95+offset),
+                getint(data, 99+offset)
             ),
-            data[90+offset],
-            get_spells(data, 91+offset)
-        ));
-    }    
+            data[103+offset],
+            data[104+offset],
+            data[105+offset],
+            data[106+offset],
+            (char*)data + 107 + offset
+        );
+    }
+}
 
-    return true;
+
+void free_party() {
+    for (int i = 0; i < party->len; i++)
+        free(list_get_elem(party, i));
+
+    free_list(party);
 }

@@ -10,8 +10,9 @@ typedef object room;
 #define SHOURA_KITCHEN 2
 #define VILLAGE 3
 #define CEREMONY 4
+#define BRUCE_ARENA 5
 
-#define ROOMS 5
+#define ROOMS 6
 room rooms[ROOMS];
 
 void update_camera_pos() {
@@ -19,37 +20,40 @@ void update_camera_pos() {
 
     int w = tg->set->tw*tg->map->width;
     int h = tg->set->th*tg->map->height;
-    
-    if (w <= 280) {
-        origin->transform.pos.x = 0;
-    } else {
-        origin->transform.pos.x = CLAMP(132 - shoura->transform.pos.x, 140 - w/2, w/2 - 140);
-    }
 
-    if (h <= 160) {
-        origin->transform.pos.y = 0;
-    } else {
+    if (w > 280)
+        origin->transform.pos.x = CLAMP(132 - shoura->transform.pos.x, 140 - w/2, w/2 - 140);
+    else
+        origin->transform.pos.x = 0;
+
+    if (h > 160)
         origin->transform.pos.y = CLAMP(72 - shoura->transform.pos.y, 80 - h/2, h/2 - 80);
-    }
+    else
+        origin->transform.pos.y = 0;
 }
 
 room room_init(tileset set, tilemap map) {
     room rm = (room)malloc(sizeof(*rm));
 
-    rm = object_init(TILE_GRID, set, map);
+    rm = object_init(jfo, TILE_GRID, set, map);
     rm->transform.pos.x = 140 - map->width*set->tw / 2;
     rm->transform.pos.y = 80 - map->height*set->th / 2;
 
     return rm;
 }
 
-void set_room(int id, int px, int py) {
+void set_room(int id, int px, int py, bool trans) {
     room rm = rooms[id];
 
     can_move = false;
-    for (int i = 0; i < 256; i++) {
-        overlay->type.rect->color = i;
-        usleep(1000);
+
+    if (trans) {
+        overlay->visible = true;
+
+        for (int i = 0; i < 256; i++) {
+            overlay->type.rect->color = i;
+            usleep(1000);
+        }
     }
 
     if (current_room != -1) {
@@ -63,22 +67,34 @@ void set_room(int id, int px, int py) {
     object_add_child(origin, rm);
 
     tileset set = rm->type.tile_grid->set;
-    shoura->transform.pos.x = rm->transform.pos.x + px*set->tw;
-    shoura->transform.pos.y = rm->transform.pos.y + py*set->th;
+
+    for (int i = 0; i < party->len; i++) {
+        object obj = ((member)list_get_elem(party, i))->obj;
+
+        vec2 face = shoura->vel;
+
+        obj->transform.pos.x = rm->transform.pos.x + px*set->tw - i * (face.x * 24);
+        obj->transform.pos.y = rm->transform.pos.y + py*set->th - i * (face.y * 24);
+    }
 
     update_camera_pos();
 
-    for (int i = 255; i >= 0; i--) {
-        overlay->type.rect->color = i;
-        usleep(1000);
+    if (trans) {
+        for (int i = 255; i >= 0; i--) {
+            overlay->type.rect->color = i;
+            usleep(1000);
+        }
+
+        overlay->visible = false;
     }
+
     can_move = true;
 }
 
 void warp_tick(game gm, object obj) {
-    if (area_is_colliding(obj)) {
+    if (area_get_collider(obj) == shoura->uid) {
         int *data = (int*)object_get_flag(obj, 0);
-        set_room(data[0], data[1], data[2]);
+        set_room(data[0], data[1], data[2], true);
     }
 }
 
@@ -94,7 +110,7 @@ void room_add_warps(int id, int warpc, ...) {
         int x = va_arg(args, int)*set->tw;
         int y = va_arg(args, int)*set->th;
 
-        object warp = object_init(AREA, va_arg(args, int)*set->tw, va_arg(args, int)*set->th);
+        object warp = object_init(jfo, AREA, va_arg(args, int)*set->tw, va_arg(args, int)*set->th);
         warp->transform.pos.x = x;
         warp->transform.pos.y = y;
         warp->zidx = 3;
@@ -122,18 +138,18 @@ void room_remove_object(int id, object obj) {
 }
 
 void trigger_tick(game gm, object obj) {
-    if (area_is_colliding(obj)) {
-        ((void (*)(void *))object_get_flag(obj, 0))(object_get_flag(obj, 1));
-
+    if (area_get_collider(obj) != -1) {
         room rm = rooms[*(int*)object_get_flag(obj, 2)];
         object_remove_child(rm, obj);
+
+        ((void (*)(void *))object_get_flag(obj, 0))(object_get_flag(obj, 1));
 
         object_queue_free(jfo, obj);
     }
 }
 
 void create_cutscene_trigger(int id, int x, int y, int w, int h, void (*func)(void *), void *arg) {
-    object trig = object_init(AREA, w, h);
+    object trig = object_init(jfo, AREA, w, h);
     trig->transform.pos.x = x;
     trig->transform.pos.y = y;
     trig->zidx = 2;

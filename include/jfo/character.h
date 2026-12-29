@@ -23,6 +23,7 @@ void move_steps(object obj, int steps) {
     for (int i = 0; i < steps; i++) {
         t++;
         move_character(obj);
-        usleep(16667);
+
+        yield();
     }
 }

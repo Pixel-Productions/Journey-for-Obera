@@ -83,10 +83,16 @@ int main(int argc, char *argv[]) {
 
     mainscn = scene_init();
 
-    tilemap map = (tilemap)malloc(sizeof(*map));
-    map->width = w;
-    map->height = h;
-    map->data = (int*)calloc(w*h, sizeof(int));
+    tilemap map;
+    
+    if (access(name, F_OK) == 0)
+        map = load_tilemap(name);
+    else {
+        map = (tilemap)malloc(sizeof(*map));
+        map->width = w;
+        map->height = h;
+        map->data = (int*)calloc(w*h, sizeof(int));
+    }
 
     editor = game_init("Tilemap Editor", 640, 360, 2);
     editor->bgcol = 0xFFFFFFF;

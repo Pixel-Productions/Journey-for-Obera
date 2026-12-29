@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include <GLFW/glfw3.h>
+#include "minicoro/minicoro.h"
 
 #pragma once
 
@@ -12,7 +13,7 @@ extern "C" {
 
 typedef unsigned int color_t;
 
-#define PI 3.1415
+#define PI 3.1415f
 
 #define IDX(x, y, xb) ((x) + (y) * (xb))
 #define COLOR(r, g, b, a) ((color_t)((r) << 24 | (g) << 16 | (b) << 8 | (a)))
@@ -24,6 +25,8 @@ typedef unsigned int color_t;
 #define CLAMP(a, x, y) (MIN(MAX((a), (x)), (y)))
 #define ROUND_TO(a, x) ((a) / (x) * (x))
 #define NORMALIZE(x) ((x) / abs(x))
+
+#define OBJ_STACK 16 * 1024
 
 
 enum OBJECT_TYPE {
@@ -112,6 +115,10 @@ typedef struct {
 } vec2;
 
 typedef struct {
+    float x, y;
+} vec2f;
+
+typedef struct {
     vec2 pos, scale, offset;
     float rot;
 } transform2;
@@ -119,6 +126,10 @@ typedef struct {
 typedef struct {
     int x, y, z;
 } vec3;
+
+typedef struct {
+    float x, y, z;
+} vec3f;
 
 typedef struct {
     vec3 pos, rot, scale, offset;
@@ -196,6 +207,11 @@ typedef struct {
     list particles;
 } *scene;
 
+typedef struct {
+    void (*func)(void *);
+    void *data;
+} *event;
+
 typedef struct _game {
     GLFWwindow *win;
 
@@ -255,7 +271,7 @@ typedef struct {
 
 typedef struct {
     int width, height;
-    bool colliding;
+    short coll_uid;
 } *area;
 
 typedef struct {
@@ -284,8 +300,23 @@ typedef struct {
     enum OBJECT_FLAG_TYPE type;
 } *object_flag;
 
+
+typedef struct _object *object;
+
+typedef void (*object_tick_func)(game, object);
+
+typedef struct {
+    game gm;
+    object obj;
+} object_tick_state;
+
 struct _object {
     short uid;
+
+    mco_desc coro_desc;
+    mco_coro *coro;
+
+    object_tick_state tick_state;
 
     list flags;
 
@@ -305,12 +336,25 @@ struct _object {
     list children;
     list lights;
 
-    void (*tick)(game, struct _object*);
+    bool mouse_touching;
+
+    object_tick_func tick;
 };
 
-typedef struct _object *object;
+const float uvs[] = {
+    0.0f, 0.0f,
+    0.0f, 1.0f,
+    1.0f, 1.0f,
+    1.0f, 0.0f
+};
 
-typedef void (*object_tick_func)(game, object);
+const unsigned int inds[] = {
+    0, 1, 2, 2, 3, 0
+};
+
+typedef struct {
+    float verts[8];
+} quad;
 
 #ifdef __cplusplus
 }

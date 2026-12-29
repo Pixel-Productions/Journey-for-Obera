@@ -1,0 +1,2 @@
+The GPU-based rendering system has yet to be implemented. Expect it with the first major release.
+As the engine is currently in beta, I am focusing on the bare essentials. This will, of course, be expanded.

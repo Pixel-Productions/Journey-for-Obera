@@ -1,9 +1,11 @@
+#include <pthread.h>
 #include <stdlib.h>
 #include <stdarg.h>
 #include <memory.h>
 #include "physics.h"
 #include "types.h"
 #include "list.h"
+#include "minicoro/minicoro.h"
 
 #pragma once
 
@@ -13,11 +15,25 @@ extern "C" {
 
 static int _uidc = 1;
 
-object object_init(enum OBJECT_TYPE type, ...) {
+
+static void object_tick(mco_coro *coro) {
+    object_tick_state *state = (object_tick_state*)mco_get_user_data(coro);
+
+    state->obj->tick(state->gm, state->obj);
+}
+
+object object_init(game gm, enum OBJECT_TYPE type, ...) {
     object obj = (object)malloc(sizeof(*obj));
 
     obj->uid = _uidc;
     _uidc++;
+
+    obj->coro_desc = mco_desc_init(object_tick, OBJ_STACK);
+    obj->coro_desc.user_data = &obj->tick_state;
+
+    mco_create(&obj->coro, &obj->coro_desc);
+
+    obj->tick_state.obj = obj;
 
     obj->flags = list_init();
     obj->children = list_init();
@@ -47,6 +63,8 @@ object object_init(enum OBJECT_TYPE type, ...) {
     obj->visible = true;
 
     obj->tick = NULL;
+
+    obj->mouse_touching = false;
 
     va_list args;
     va_start(args, type);
@@ -149,7 +167,7 @@ object object_init(enum OBJECT_TYPE type, ...) {
             child->width = va_arg(args, int);
             child->height = va_arg(args, int);
 
-            child->colliding = false;
+            child->coll_uid = -1;
 
             obj->is_collider = false;
             obj->can_collide = false;
@@ -177,6 +195,9 @@ object object_init(enum OBJECT_TYPE type, ...) {
 }
 
 void free_object(object obj) {
+    mco_yield(obj->coro);
+    mco_destroy(obj->coro);
+
     for (int i = 0; i < obj->flags->len; i++) {
         object_flag flag = (object_flag)list_get_elem(obj->flags, i);
 
@@ -316,6 +337,10 @@ void sprite_set_image(object obj, image img) {
     obj->type.sprite->img = img;
 }
 
+void animated_sprite_set_image(object obj, image img) {
+    obj->type.animated_sprite->img = img;
+}
+
 int animated_sprite_get_frame(object obj) {
     return obj->type.animated_sprite->frame;
 }
@@ -353,8 +378,8 @@ void text_set_string(object obj, char *string) {
     obj->type.text->string = string;
 }
 
-bool area_is_colliding(object obj) {
-    return obj->type.area->colliding;
+short area_get_collider(object obj) {
+    return obj->type.area->coll_uid;
 }
 
 #pragma endregion

@@ -1,4 +1,5 @@
 #define STB_IMAGE_IMPLEMENTATION
+#define MINICORO_IMPL
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,7 @@
 #include "types.h"
 #include "stb/stb_image.h"
 #include "glad/glad.h"
+#include "minicoro/minicoro.h"
 
 #pragma once
 
@@ -26,17 +28,13 @@ extern "C" {
 image load_image(char *pth) {
     image img = (image)malloc(sizeof(*img));
 
-    FILE *file = fopen(pth, "rb");
-
     int channels;
-    unsigned char *data = stbi_load_from_file(file, &img->width, &img->height, &channels, STBI_rgb_alpha);
+    unsigned char *data = stbi_load(pth, &img->width, &img->height, &channels, STBI_rgb_alpha);
     img->data = (color_t*)malloc(img->width*img->height*sizeof(color_t));
 
     for (int i = 0; i < img->width*img->height; i++) {
         img->data[i] = COLOR(data[i*4], data[i*4 + 1], data[i*4 + 2], data[i*4 + 3]);
     }
-
-    fclose(file);
 
     return img;
 }
@@ -185,28 +183,22 @@ void free_font(font fnt) {
 }
 
 
+quad create_quad(object obj) {
+    
+}
+
+
 #define KEY_RIGHT GLFW_KEY_RIGHT
 #define KEY_LEFT GLFW_KEY_LEFT
 #define KEY_UP GLFW_KEY_UP
 #define KEY_DOWN GLFW_KEY_DOWN
 #define KEY_ESCAPE GLFW_KEY_ESCAPE
 
-static void key_handler(GLFWwindow *win, int key, int scancode, int action, int mods) {
-    game gm = (game)glfwGetWindowUserPointer(win);
-
-    if (key >= 32 && key <= 96 || key >= 256 && key <= 301) {
-        if (action == GLFW_PRESS)
-            gm->keyboard[key] = true;
-        else if (action == GLFW_RELEASE)
-            gm->keyboard[key] = false;
-    }
-}
-
 static void cursor_pos_handler(GLFWwindow *win, double x, double y) {
     game gm = (game)glfwGetWindowUserPointer(win);
 
-    gm->mouse.x = (int)(x/gm->scale);
-    gm->mouse.y = (int)(y/gm->scale);
+    gm->mouse.x = (int)(x / gm->scale);
+    gm->mouse.y = (int)(y / gm->scale);
 }
 
 static void mouse_button_handler(GLFWwindow *win, int button, int action, int mods) {
@@ -230,7 +222,6 @@ game game_init(char *title, int width, int height, int scale) {
 
     glfwSetWindowUserPointer(gm->win, gm);
 
-    glfwSetKeyCallback(gm->win, key_handler);
     glfwSetCursorPosCallback(gm->win, cursor_pos_handler);
     glfwSetMouseButtonCallback(gm->win, mouse_button_handler);
 
@@ -253,7 +244,7 @@ game game_init(char *title, int width, int height, int scale) {
 
     gm->free_queue = stack_init();
 
-    pthread_mutex_init(&gm->mutex, NULL);
+    gm->mutex = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
 
     return gm;
 }
@@ -536,6 +527,15 @@ static void render_object_tree(game gm, list objects, list lights, int ox, int o
     }
 }
 
+static void scan_key(game gm, int key) {
+    int act = glfwGetKey(gm->win, key);
+
+    if (act == GLFW_PRESS) {
+        gm->keyboard[key] = true;
+    } else
+        gm->keyboard[key] = false;
+}
+
 static void *render_game(void *arg) {
     game gm = (game)arg;
 
@@ -546,6 +546,12 @@ static void *render_game(void *arg) {
     glPixelZoom((float)gm->scale, -(float)gm->scale);
 
     while (!glfwWindowShouldClose(gm->win)) {
+        for (int i = 32; i <= 96; i++)
+            scan_key(gm, i);
+
+        for (int i = 256; i <= 301; i++)
+            scan_key(gm, i);
+
         glfwPollEvents();
 
         memset(gm->pbuf, 0, gm->bsize*sizeof(color_t));
@@ -581,15 +587,15 @@ static void object_pretick(game gm, object obj, int ox, int oy) {
         case AREA: {
             area ar = obj->type.area;
 
-            ar->colliding = false;
+            ar->coll_uid = -1;
             
             for (int j = 0; j < ar->width; j++) {
                 for (int k = 0; k < ar->height; k++) {
                     int x = obj->transform.pos.x+ox+j;
                     int y = obj->transform.pos.y+oy+k;
 
-                    if (x >= 0 && x < gm->width && y >= 0 && y < gm->height && gm->cbuf[IDX(x, y, gm->width)])
-                        ar->colliding = true;
+                    if (x >= 0 && x < gm->width && y >= 0 && y < gm->height && gm->cbuf[IDX(x, y, gm->width)]) 
+                        ar->coll_uid = gm->cbuf[IDX(x, y, gm->width)];
                 }
             }
 
@@ -609,8 +615,23 @@ static void tick_object_tree(game gm, list objects, enum EVENT_PHASE phase, int 
 
                 object_pretick(gm, obj, ox, oy);
 
-                if (obj->tick != NULL)
-                    obj->tick(gm, obj);
+                if (obj->tick != NULL) {
+                    obj->tick_state.gm = gm;
+
+                    switch (mco_status(obj->coro)) {
+                        case MCO_SUSPENDED: {
+                            mco_resume(obj->coro);
+
+                            break;
+                        }
+                        case MCO_DEAD: {
+                            mco_uninit(obj->coro);
+                            mco_init(obj->coro, &obj->coro_desc);
+
+                            mco_resume(obj->coro);
+                        }
+                    }
+                }
 
                 tick_object_tree(gm, obj->children, PRE, ox + obj->transform.pos.x, oy + obj->transform.pos.y);
             }
@@ -638,6 +659,8 @@ void game_start(game gm) {
     pthread_detach(gm->render_thread);
 
     while (!glfwWindowShouldClose(gm->win)) {
+        pthread_mutex_lock(&gm->mutex);
+
         gm->tick(gm, PRE);
 
         scene scn = (scene)list_get_elem(gm->scenes, gm->active_scene);
@@ -664,9 +687,10 @@ void game_start(game gm) {
 
         gm->tick(gm, POST);
 
-        while (gm->free_queue->size != 0) {
+        while (gm->free_queue->size != 0)
             free_object((object)stack_pop(gm->free_queue));
-        }
+
+        pthread_mutex_unlock(&gm->mutex);
 
         usleep(16667);
     }
@@ -732,7 +756,9 @@ void game_start(game gm) {
     free(gm);
 }
 
-#pragma endregion
+void yield() {
+    mco_yield(mco_running());
+}
 
 #ifdef __cplusplus
 }

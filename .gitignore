@@ -1,2 +1,7 @@
-*.out
-*.elf
+jfo
+shape_editor.c
+shape_editor
+tilemap_editor.c
+tilemap_editor
+tileview.c
+tileview

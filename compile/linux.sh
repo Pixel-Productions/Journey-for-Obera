@@ -1,1 +1,1 @@
-gcc -g src/$1 -D_GNU_SOURCE -Iinclude -lm -lvlc -lglfw -o$2
+gcc -g src/$1 -D_GNU_SOURCE -Iinclude -lm -lglfw -pthread -o$2
